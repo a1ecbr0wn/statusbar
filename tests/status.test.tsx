@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { gitSummary, modelName } from '../hooks/register'
+import { gitSummary, modelName, toUsage } from '../hooks/register'
 
 test('model ids read as their names', () => {
   expect(modelName('claude-opus-5-5')).toBe('Opus 5.5')
@@ -36,6 +36,17 @@ test('git status reads as starship shows it', () => {
   expect(gitSummary('# branch.oid 0123456789abcdef\n# branch.head (detached)')).toEqual({ branch: '0123456', flags: '' })
 })
 
+test('context is measured against the compaction window', () => {
+  const ctx = (context: Parameters<typeof toUsage>[0]['context']) => toUsage({ context, rateLimits: [] }).ctx
+  const breakdown = { rawMaxTokens: 400000, totalTokens: 60000 }
+  expect(ctx({ tokens: 100000, percent: 10, breakdown })).toBe(25)
+  // No response yet: the breakdown's estimate.
+  expect(ctx({ breakdown })).toBe(15)
+  // No breakdown: the model-window figure, or nothing.
+  expect(ctx({ tokens: 100000, percent: 10 })).toBe(10)
+  expect(ctx({})).toBe(0)
+})
+
 const STRIP = {
   plugin: 'phosphor-status',
   component: 'AbovePrompt',
@@ -46,11 +57,17 @@ for (const surface of ['terminal', 'desktop'] as const) {
 test(`the band shows model, folder and the three meters on ${surface}`, async ($, on) => {
   on('session.model', () => ({ value: 'claude-opus-5-5' }) as never)
   on('session.cwd', () => ({ value: '/home/me/scripts' }) as never)
-  on('session.usage', () =>
+  on('session.usage', (_, e) =>
     ({
       value: {
         startedAt: 0,
-        context: { window: 200000, percent: 42.7 },
+        // As the engine does, the breakdown comes only when asked for.
+        context: {
+          window: 1000000,
+          tokens: 100000,
+          percent: 10,
+          ...(e.breakdown ? { breakdown: { rawMaxTokens: 400000, totalTokens: 60000 } } : {}),
+        },
         rateLimits: [
           { kind: 'five_hour', percentUsed: 15 },
           { kind: 'seven_day', percentUsed: 99.9 },
@@ -76,7 +93,7 @@ test(`the band shows model, folder and the three meters on ${surface}`, async ($
   const symbol = surface === 'terminal' ? '\ue0a0' : '\u{1FABE}'
   expect(top).toContain('[Opus 5.5] | 🖥')
   expect(top).toContain(` | 📁 scripts | ${symbol} main !?⇡ | v`)
-  expect((await ui.find({ type: 'Text', text: /^ctx:/ }))?.text).toBe('ctx:▓▓▓▓░░░░░░42%')
+  expect((await ui.find({ type: 'Text', text: /^ctx:/ }))?.text).toBe('ctx:▓▓░░░░░░░░25%')
   expect((await ui.find({ type: 'Text', text: /^5h:/ }))?.text).toBe('5h:▓░░░░░░░░░15%')
   expect((await ui.find({ type: 'Text', text: /^7d:/ }))?.text).toBe('7d:▓▓▓▓▓▓▓▓▓░99%')
   const rule = (await ui.find({ type: 'Text', text: /^─+$/ }))?.text
@@ -84,7 +101,8 @@ test(`the band shows model, folder and the three meters on ${surface}`, async ($
   // The monospaced face, for the desktop app.
   expect((await ui.find({ type: 'Text', text: /^ctx:/ }))?.props.mono).toBe(true)
   // The desktop app gets a rounded green outline; the terminal draws the rule instead.
-  const box = (await ui.find({ type: 'Box' }))?.props
+  // Ours may sit in an outer Box, with whatever else draws in this slot below it.
+  const box = (await ui.findAll({ type: 'Box' })).find(b => b.props.backgroundColor !== undefined)?.props
   expect(box?.backgroundColor).toBe('#000A00')
   expect(box?.borderStyle).toBe(surface === 'terminal' ? undefined : 'round')
   expect(box?.borderColor).toBe(surface === 'terminal' ? undefined : '#1AFF12')

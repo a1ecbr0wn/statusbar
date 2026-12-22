@@ -12,7 +12,7 @@ In the Claude desktop app, with a rounded green outline:
 
 - **Top edge:** in the terminal a green `─` line across the top; in the desktop app a rounded green outline round the whole strip.
 - **Line 1:** the session's model, the computer's short name, the project (the working folder), the git branch with its status symbols and the Claude Code version.
-- **Line 2:** how full the context window is, and the 5-hour and 7-day rate-limit windows with the time each resets. The rate-limit meters only fill on a Claude subscription.
+- **Line 2:** how full the context window is (measured against the auto-compact window when that is smaller than the model's), and the 5-hour and 7-day rate-limit windows with the time each resets. The rate-limit meters only fill on a Claude subscription.
 
 The git segment follows [starship](https://starship.rs)'s `git_status`. It shows the branch (the short hash when detached) and, in this order, whichever of these apply, and nothing outside a repository:
 

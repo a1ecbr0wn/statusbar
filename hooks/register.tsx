@@ -55,12 +55,23 @@ const fmt = (iso: string | undefined, withDay: boolean) => {
   return withDay ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hhmm(d)}` : hhmm(d)
 }
 
-const toUsage = (u: { context: { percent?: number }; rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[] }): Usage => {
+// The context figure is measured as the desktop app measures it: against the compaction window
+// (`rawMaxTokens`) when that is smaller than the model's, rounded to a whole percent. Before a
+// response has reported `tokens` (a new or just-compacted session) the breakdown's estimate stands
+// in. With no breakdown, `percent` is floored instead.
+const contextPct = (c: { tokens?: number; percent?: number; breakdown?: { rawMaxTokens: number; totalTokens: number } }) =>
+  c.breakdown?.rawMaxTokens
+    ? Math.round(((c.tokens ?? c.breakdown.totalTokens) * 100) / c.breakdown.rawMaxTokens)
+    : Math.floor(c.percent ?? 0)
+
+// The band's figures from the engine's usage: the context fill, then the five-hour and seven-day
+// limits, floored to whole percents. A limit that is absent reads 0% with no reset time.
+export const toUsage = (u: { context: Parameters<typeof contextPct>[0]; rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[] }): Usage => {
   const limit = (kind: string): Limit => {
     const r = u.rateLimits.find(l => l.kind === kind)
     return { pct: Math.floor(r?.percentUsed ?? 0), resetsAt: r?.resetsAt }
   }
-  return { ctx: Math.floor(u.context.percent ?? 0), five: limit('five_hour'), seven: limit('seven_day') }
+  return { ctx: contextPct(u.context), five: limit('five_hour'), seven: limit('seven_day') }
 }
 
 // `git status --porcelain=v2 --branch --show-stash` as starship's git_status shows it: the branch
@@ -112,7 +123,11 @@ async function setup($: EngineInterface) {
 }
 
 async function refresh($: EngineInterface) {
-  const u = await $.session.usage().catch(() => undefined)
+  // If the breakdown fails, the plain figures still fill the meters; if both fail, the meters keep their last figures.
+  const u = await $.session
+    .usage({ breakdown: 'summary' })
+    .catch(() => $.session.usage())
+    .catch(() => undefined)
   if (u) await update($, usage, () => toUsage(u))
   await refreshGit($)
 }
