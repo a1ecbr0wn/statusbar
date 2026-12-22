@@ -1,0 +1,76 @@
+---
+name: Tag Release Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Tag to apply, in the form "v0.0.0" or leave blank to automatically bump the version'
+        required: false
+
+permissions:
+  contents: write   # push the version-bump commit and tag
+  actions: write    # dispatch release.yml
+
+jobs:
+  tag-release:
+    name: Bump phosphor-status's version, commit, tag and push
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install git-cliff
+        # The SHA is a snapshot of the action's moving "git-cliff" tag, not a release version.
+        uses: taiki-e/install-action@cebec40cd0b46ac709baef462a3a8e0c3f02e957 # git-cliff
+
+      - name: Check the version number from input
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-$(git-cliff --bumped-version)}"
+          version="${version#v}"
+          if ! grep -qP '^[0-9]+\.[0-9]+\.[0-9]+$' <<< "${version}"; then
+              echo "::error::Version '${version}' is not in the form v0.0.0 or 0.0.0"
+              exit 1
+          fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          echo "TAG=v${version}" >> "$GITHUB_ENV"
+
+      - name: Setup GPG
+        run: |
+          echo "${{ secrets.SIGNINGKEY }}" | gpg --import
+
+      - name: Setup git config
+        run: |
+          git config user.name "Tag Bot"
+          git config user.email "github@noser.net"
+          git config commit.gpgsign true
+          git config user.signingkey ${{ secrets.SIGNINGKEYHASH }}
+
+      # `claude plugin update` only sees a release when this version changes.
+      - name: Bump the version in plugin.json
+        run: |
+          f=.claude-plugin/plugin.json
+          sed -i "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" "$f"
+          grep -qF "\"version\": \"${VERSION}\"" "$f" || { echo "::error::failed to bump version in $f"; exit 1; }
+
+      - name: Commit, tag, push
+        run: |
+          git add .claude-plugin/plugin.json
+          # Nothing to commit when plugin.json already carries this version.
+          git diff --cached --quiet || git commit -S -m "Release ${TAG}"
+          git tag "${TAG}" -s -m "Release ${TAG}"
+          # Both or neither, so a refused push leaves no stray tag or commit behind.
+          git push --atomic origin HEAD "${TAG}"
+
+      - name: Dispatch the release workflow
+        uses: benc-uk/workflow-dispatch@d004979be141727c7a17c28f603e2facc40d0855 # v1.2.4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          repo: ${{ github.repository }}
+          ref: refs/tags/${{ env.TAG }}
+          workflow: release.yml
