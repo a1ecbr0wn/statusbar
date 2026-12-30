@@ -25,7 +25,7 @@ jobs:
 
       - name: Install git-cliff
         # The SHA is a snapshot of the action's moving "git-cliff" tag, not a release version.
-        uses: taiki-e/install-action@cebec40cd0b46ac709baef462a3a8e0c3f02e957 # git-cliff
+        uses: taiki-e/install-action@git-cliff
 
       - name: Check the version number from input
         env:
@@ -68,7 +68,7 @@ jobs:
           git push --atomic origin HEAD "${TAG}"
 
       - name: Dispatch the release workflow
-        uses: benc-uk/workflow-dispatch@d004979be141727c7a17c28f603e2facc40d0855 # v1.2.4
+        uses: benc-uk/workflow-dispatch@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           repo: ${{ github.repository }}
